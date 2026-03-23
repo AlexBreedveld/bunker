@@ -31,7 +31,7 @@
 //!
 //! // 2. Seal a credential (plaintext is zeroized automatically)
 //! let mut api_key = b"sk_live_abc123".to_vec();
-//! let sealed = vault.seal("stripe", &mut api_key).await?;
+//! let sealed = vault.seal(&mut api_key).await?;
 //! // → persist `sealed` with your ORM / database client
 //!
 //! // 3. Unseal a credential

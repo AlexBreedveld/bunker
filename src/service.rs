@@ -27,7 +27,7 @@ use crate::models::{NewSealedCredential, RotatedCredential, SealedCredential};
 /// let vault = VaultService::new(kms);
 ///
 /// // Seal a credential
-/// let sealed = vault.seal("stripe", &mut b"sk_live_abc123".to_vec()).await?;
+/// let sealed = vault.seal(&mut b"sk_live_abc123".to_vec()).await?;
 /// // → persist `sealed` to your database
 ///
 /// // Unseal a credential (load from DB first, then pass it in)
@@ -50,11 +50,7 @@ impl VaultService {
     /// ready for storage.
     ///
     /// **The input `plaintext` is zeroized before this method returns.**
-    pub async fn seal(
-        &self,
-        service_name: &str,
-        plaintext: &mut Vec<u8>,
-    ) -> VaultResult<NewSealedCredential> {
+    pub async fn seal(&self, plaintext: &mut Vec<u8>) -> VaultResult<NewSealedCredential> {
         // 1. Generate a unique DEK for this credential
         let dek = Dek::generate();
 
@@ -67,17 +63,11 @@ impl VaultService {
         // 4. Zeroize plaintext — it should never linger in memory
         plaintext.zeroize();
 
-        let now = Utc::now();
-
         Ok(NewSealedCredential {
-            id: Uuid::new_v4(),
-            service_name: service_name.to_string(),
             encrypted_credential: enc.ciphertext,
             wrapped_dek: wrapped.ciphertext,
             nonce: enc.nonce,
             kek_version: wrapped.kek_version,
-            created_at: now,
-            updated_at: now,
         })
     }
 
@@ -106,12 +96,7 @@ impl VaultService {
     /// credential value itself (not just the KEK wrapping).
     ///
     /// **The input `new_plaintext` is zeroized before this method returns.**
-    pub async fn update(
-        &self,
-        existing_id: Uuid,
-        service_name: &str,
-        new_plaintext: &mut Vec<u8>,
-    ) -> VaultResult<NewSealedCredential> {
+    pub async fn update(&self, new_plaintext: &mut Vec<u8>) -> VaultResult<NewSealedCredential> {
         let dek = Dek::generate();
         let enc = dek.encrypt(new_plaintext)?;
         let wrapped = self.kms.wrap_key(dek.as_bytes()).await?;
@@ -121,14 +106,10 @@ impl VaultService {
         let now = Utc::now();
 
         Ok(NewSealedCredential {
-            id: existing_id,
-            service_name: service_name.to_string(),
             encrypted_credential: enc.ciphertext,
             wrapped_dek: wrapped.ciphertext,
             nonce: enc.nonce,
             kek_version: wrapped.kek_version,
-            created_at: now, // consumer may choose to keep original
-            updated_at: now,
         })
     }
 
@@ -152,10 +133,8 @@ impl VaultService {
         dek_bytes.zeroize();
 
         Ok(RotatedCredential {
-            id: sealed.id,
             wrapped_dek: new_wrapped.ciphertext,
             kek_version: new_wrapped.kek_version,
-            updated_at: Utc::now(),
         })
     }
 
@@ -206,11 +185,10 @@ mod tests {
         let original = b"sk_live_super_secret_key_12345";
         let mut plaintext = original.to_vec();
 
-        let sealed = vault.seal("stripe", &mut plaintext).await.unwrap();
+        let sealed = vault.seal(&mut plaintext).await.unwrap();
 
         // Plaintext was zeroized
         assert!(plaintext.iter().all(|&b| b == 0));
-        assert_eq!(sealed.service_name, "stripe");
         assert_eq!(sealed.kek_version, 1);
 
         let unsealed = vault.unseal(&sealed.into_sealed()).await.unwrap();
@@ -221,13 +199,11 @@ mod tests {
     async fn update_credential() {
         let vault = test_vault();
         let mut old = b"old-key".to_vec();
-        let sealed = vault.seal("github", &mut old).await.unwrap();
-        let id = sealed.id;
+        let sealed = vault.seal(&mut old).await.unwrap();
 
         let mut new = b"new-key".to_vec();
-        let updated = vault.update(id, "github", &mut new).await.unwrap();
+        let updated = vault.update(&mut new).await.unwrap();
 
-        assert_eq!(updated.id, id);
         assert!(new.iter().all(|&b| b == 0));
 
         let unsealed = vault.unseal(&updated.into_sealed()).await.unwrap();
@@ -240,7 +216,7 @@ mod tests {
         let vault = VaultService::new(kms.clone());
 
         let mut pt = b"my-api-key".to_vec();
-        let sealed = vault.seal("svc", &mut pt).await.unwrap().into_sealed();
+        let sealed = vault.seal(&mut pt).await.unwrap().into_sealed();
         assert_eq!(sealed.kek_version, 1);
 
         // Rotate KEK
@@ -255,7 +231,6 @@ mod tests {
         let updated = SealedCredential {
             wrapped_dek: rotated.wrapped_dek,
             kek_version: rotated.kek_version,
-            updated_at: rotated.updated_at,
             ..sealed
         };
 
@@ -271,8 +246,8 @@ mod tests {
 
         let mut pt1 = b"key1".to_vec();
         let mut pt2 = b"key2".to_vec();
-        let s1 = vault.seal("a", &mut pt1).await.unwrap().into_sealed();
-        let s2 = vault.seal("b", &mut pt2).await.unwrap().into_sealed();
+        let s1 = vault.seal(&mut pt1).await.unwrap().into_sealed();
+        let s2 = vault.seal(&mut pt2).await.unwrap().into_sealed();
 
         // No rotation needed yet
         let rotated = vault
@@ -295,7 +270,7 @@ mod tests {
         let vault = VaultService::new(kms.clone());
 
         let mut pt = b"secret".to_vec();
-        let sealed = vault.seal("x", &mut pt).await.unwrap().into_sealed();
+        let sealed = vault.seal(&mut pt).await.unwrap().into_sealed();
 
         // Simulate a different KMS with a different key
         let other_kms = Arc::new(InMemoryKms::generate());
@@ -309,7 +284,7 @@ mod tests {
     async fn empty_plaintext_works() {
         let vault = test_vault();
         let mut pt = Vec::new();
-        let sealed = vault.seal("empty", &mut pt).await.unwrap().into_sealed();
+        let sealed = vault.seal(&mut pt).await.unwrap().into_sealed();
         let unsealed = vault.unseal(&sealed).await.unwrap();
         assert!(unsealed.expose_secret().is_empty());
     }
@@ -319,7 +294,7 @@ mod tests {
         let vault = test_vault();
         let mut pt = vec![0xAB; 100_000];
         let original = pt.clone();
-        let sealed = vault.seal("big", &mut pt).await.unwrap().into_sealed();
+        let sealed = vault.seal(&mut pt).await.unwrap().into_sealed();
         let unsealed = vault.unseal(&sealed).await.unwrap();
         assert_eq!(unsealed.expose_secret(), &original);
     }

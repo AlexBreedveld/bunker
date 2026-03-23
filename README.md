@@ -50,7 +50,7 @@ async fn main() -> bunker::VaultResult<()> {
 
     // 2. Seal a credential (plaintext is zeroized automatically)
     let mut api_key = b"sk_live_abc123".to_vec();
-    let sealed = vault.seal("stripe", &mut api_key).await?;
+    let sealed = vault.seal(&mut api_key).await?;
     assert!(api_key.iter().all(|&b| b == 0)); // zeroized
 
     // 3. Persist `sealed` to your database (you handle storage)
@@ -125,7 +125,7 @@ async fn rotate(
     let rotated = vault.rotate_kek_batch(all_credentials).await?;
 
     for item in rotated {
-        // Persist item.id, item.wrapped_dek, item.kek_version, item.updated_at
+        // Persist item.wrapped_dek, item.kek_version, item.updated_at
     }
 
     Ok(())
